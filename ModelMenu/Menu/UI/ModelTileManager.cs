@@ -59,19 +59,33 @@ internal class ModelTileManager
                 var (thumbnailSize, filterMode) = shouldCensor ? (PixelatedThumbnailSize, FilterMode.Point)
                     : (ThumbnailSize, FilterMode.Trilinear);
 
-                if (!thumbnailCache.TryGetData(tile.Model.Hash, out var thumbnailData))
+                try
                 {
-                    // todo - slow down api requests in a more graceful manner
-                    await Task.Delay(0xA0, tokenSource.Token);
-                    if (tokenSource.IsCancellationRequested) break;
-                    thumbnailData = await modelApi.GetThumbnailAsync(tile.Model, tokenSource.Token);
-                    thumbnailDownloaded(tile.Model);
-                }
+                    if (!thumbnailCache.TryGetData(tile.Model.Hash, out var thumbnailData))
+                    {
+                        // todo - slow down api requests in a more graceful manner
+                        await Task.Delay(0xA0, tokenSource.Token);
+                        if (tokenSource.IsCancellationRequested) break;
+                        thumbnailData = await modelApi.GetThumbnailAsync(tile.Model, tokenSource.Token);
+                        thumbnailDownloaded(tile.Model);
+                    }
 
-                tile.Thumbnail = thumbnailCache.GetSprite(tile.Model.Hash, thumbnailData, thumbnailSize, filterMode);
+                    tile.Thumbnail = thumbnailCache.GetSprite(tile.Model.Hash, thumbnailData, thumbnailSize, filterMode);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception e)
+                {
+                    // a single bad thumbnail shouldn't stop the rest of the page from loading
+                    Plugin.Log.Warn($"Failed to load thumbnail for {tile.Model.Name}: {e.Message}");
+                    tile.Thumbnail = null;
+                }
                 tile.SetLoading(false);
             }
         }
+        catch (OperationCanceledException) { }
         catch (Exception e)
         {
             Plugin.Log.Debug(e); 

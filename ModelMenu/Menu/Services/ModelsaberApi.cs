@@ -19,17 +19,19 @@ internal class ModelsaberApi
     private readonly SiraLog log;
     private readonly ModelCache modelCache;
     private readonly ModelThumbnailCache thumbnailCache;
+    private readonly VideoThumbnailExtractor videoThumbnailExtractor;
 
     private readonly string infoAddress = @"https://modelsaber.com/api/v2/get.php?type=all&sort=date&sortDirection=desc";
 
     private readonly HttpClient modelsaberClient = new();
     private readonly HttpClient thumbnailClient = new() { BaseAddress = new("https://modelsaber.com/files/") };
 
-    private ModelsaberApi(SiraLog log, ModelCache modelCache, ModelThumbnailCache thumbnailCache)
+    private ModelsaberApi(SiraLog log, ModelCache modelCache, ModelThumbnailCache thumbnailCache, VideoThumbnailExtractor videoThumbnailExtractor)
     {
         this.log = log;
         this.modelCache = modelCache;
         this.thumbnailCache = thumbnailCache;
+        this.videoThumbnailExtractor = videoThumbnailExtractor;
 
         modelsaberClient.DefaultRequestHeaders.Add("User-Agent", $"{Plugin.Name}/{Plugin.Version}");
         thumbnailClient.DefaultRequestHeaders.Add("User-Agent", $"{Plugin.Name}/{Plugin.Version}");
@@ -93,17 +95,44 @@ internal class ModelsaberApi
         if (thumbnailCache.TryGetData(model.Hash, out var thumbnailData))
             return thumbnailData;
 
-        var thumbnailResponse = await thumbnailClient.GetAsync(model.ThumbnailUri, token);
+        var extension = Path.GetExtension(model.ThumbnailUri.AbsolutePath).ToLowerInvariant();
+
+        // some thumbnails are short videos, grab a still frame from those instead
+        if (VideoThumbnailExtensions.Contains(extension))
+        {
+            var frame = await videoThumbnailExtractor.GetFrameAsync(model, token);
+            return thumbnailCache.AddData(model.Hash, frame is null ? [] : DownscaleOrEmpty(model, frame));
+        }
+
+        if (UnsupportedThumbnailExtensions.Contains(extension))
+            return thumbnailCache.AddData(model.Hash, []);
+
+        using var thumbnailResponse = await thumbnailClient.GetAsync(model.ThumbnailUri, token);
         if (!thumbnailResponse.IsSuccessStatusCode)
         {
             log.Warn($"Problem encountered when trying to get thumbnail for {model.Name}: {thumbnailResponse.ReasonPhrase}");
-            return null;
+            return ThumbnailData.Empty;
         }
         var responseData = await thumbnailResponse.Content.ReadAsByteArrayAsync();
-        var imageData = ImageManipulation.DownscaleImage(responseData, MaxThumbnailSize, ImageFormat.Jpeg);
 
-        return thumbnailCache.AddData(model.Hash, imageData);
+        return thumbnailCache.AddData(model.Hash, DownscaleOrEmpty(model, responseData));
     }
+
+    private byte[] DownscaleOrEmpty(IModel model, byte[] data)
+    {
+        try
+        {
+            return ImageManipulation.DownscaleImage(data, MaxThumbnailSize, ImageFormat.Jpeg);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not decode thumbnail for {model.Name} ({model.ThumbnailUri}): {ex.Message}");
+            return [];
+        }
+    }
+
+    private static readonly HashSet<string> VideoThumbnailExtensions = [".mp4", ".webm"];
+    private static readonly HashSet<string> UnsupportedThumbnailExtensions = [".webp"];
 
     private static IModel MatchEntry(ModelsaberEntryModel entry) =>
         entry is null ? new NoModel()

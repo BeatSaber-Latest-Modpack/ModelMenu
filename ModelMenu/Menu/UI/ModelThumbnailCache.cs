@@ -37,6 +37,9 @@ internal class ModelThumbnailCache
 
     private Sprite AddSprite(string modelHash, Sprite sprite)
     {
+        if (sprite == null)
+            return null;
+
         int size = sprite.texture.width;
         if (TryGetSpritesForHash(modelHash, out var thumbnailSprites)
             && !thumbnailSprites.ContainsKey(size))
