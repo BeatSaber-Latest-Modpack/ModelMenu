@@ -93,17 +93,36 @@ internal class ModelsaberApi
         if (thumbnailCache.TryGetData(model.Hash, out var thumbnailData))
             return thumbnailData;
 
-        var thumbnailResponse = await thumbnailClient.GetAsync(model.ThumbnailUri, token);
+        var extension = Path.GetExtension(model.ThumbnailUri.AbsolutePath).ToLowerInvariant();
+
+        if (UnsupportedThumbnailExtensions.Contains(extension))
+            return thumbnailCache.AddData(model.Hash, []);
+
+        using var thumbnailResponse = await thumbnailClient.GetAsync(model.ThumbnailUri, token);
         if (!thumbnailResponse.IsSuccessStatusCode)
         {
             log.Warn($"Problem encountered when trying to get thumbnail for {model.Name}: {thumbnailResponse.ReasonPhrase}");
-            return null;
+            return ThumbnailData.Empty;
         }
         var responseData = await thumbnailResponse.Content.ReadAsByteArrayAsync();
-        var imageData = ImageManipulation.DownscaleImage(responseData, MaxThumbnailSize, ImageFormat.Jpeg);
 
-        return thumbnailCache.AddData(model.Hash, imageData);
+        return thumbnailCache.AddData(model.Hash, DownscaleOrEmpty(model, responseData));
     }
+
+    private byte[] DownscaleOrEmpty(IModel model, byte[] data)
+    {
+        try
+        {
+            return ImageManipulation.DownscaleImage(data, MaxThumbnailSize, ImageFormat.Jpeg);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not decode thumbnail for {model.Name} ({model.ThumbnailUri}): {ex.Message}");
+            return [];
+        }
+    }
+
+    private static readonly HashSet<string> UnsupportedThumbnailExtensions = [".webp"];
 
     private static IModel MatchEntry(ModelsaberEntryModel entry) =>
         entry is null ? new NoModel()
