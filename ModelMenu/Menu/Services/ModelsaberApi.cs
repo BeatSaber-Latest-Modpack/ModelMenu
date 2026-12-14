@@ -19,17 +19,19 @@ internal class ModelsaberApi
     private readonly SiraLog log;
     private readonly ModelCache modelCache;
     private readonly ModelThumbnailCache thumbnailCache;
+    private readonly VideoThumbnailExtractor videoThumbnailExtractor;
 
     private readonly string infoAddress = @"https://modelsaber.com/api/v2/get.php?type=all&sort=date&sortDirection=desc";
 
     private readonly HttpClient modelsaberClient = new();
     private readonly HttpClient thumbnailClient = new() { BaseAddress = new("https://modelsaber.com/files/") };
 
-    private ModelsaberApi(SiraLog log, ModelCache modelCache, ModelThumbnailCache thumbnailCache)
+    private ModelsaberApi(SiraLog log, ModelCache modelCache, ModelThumbnailCache thumbnailCache, VideoThumbnailExtractor videoThumbnailExtractor)
     {
         this.log = log;
         this.modelCache = modelCache;
         this.thumbnailCache = thumbnailCache;
+        this.videoThumbnailExtractor = videoThumbnailExtractor;
 
         modelsaberClient.DefaultRequestHeaders.Add("User-Agent", $"{Plugin.Name}/{Plugin.Version}");
         thumbnailClient.DefaultRequestHeaders.Add("User-Agent", $"{Plugin.Name}/{Plugin.Version}");
@@ -95,6 +97,13 @@ internal class ModelsaberApi
 
         var extension = Path.GetExtension(model.ThumbnailUri.AbsolutePath).ToLowerInvariant();
 
+        // some thumbnails are short videos, grab a still frame from those instead
+        if (VideoThumbnailExtensions.Contains(extension))
+        {
+            var frame = await videoThumbnailExtractor.GetFrameAsync(model, token);
+            return thumbnailCache.AddData(model.Hash, frame is null ? [] : DownscaleOrEmpty(model, frame));
+        }
+
         if (UnsupportedThumbnailExtensions.Contains(extension))
             return thumbnailCache.AddData(model.Hash, []);
 
@@ -122,6 +131,7 @@ internal class ModelsaberApi
         }
     }
 
+    private static readonly HashSet<string> VideoThumbnailExtensions = [".mp4", ".webm"];
     private static readonly HashSet<string> UnsupportedThumbnailExtensions = [".webp"];
 
     private static IModel MatchEntry(ModelsaberEntryModel entry) =>

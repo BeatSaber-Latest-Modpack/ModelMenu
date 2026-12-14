@@ -20,6 +20,7 @@ internal class MenuInstaller : Installer
         Container.Bind<ModelCache>().AsSingle();
         Container.Bind<InstalledAssetCache>().AsSingle();
         Container.Bind<ModelThumbnailCache>().AsSingle();
+        Container.Bind<VideoThumbnailExtractor>().AsSingle();
         Container.Bind<ModelAssetDownloader>().AsSingle();
     }
 }
